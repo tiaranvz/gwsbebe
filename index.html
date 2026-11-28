@@ -702,23 +702,6 @@
         border-color: var(--cream);
       }
 
-      .audio-fallback-link {
-        color: var(--cream);
-        text-decoration: underline;
-        text-underline-offset: 3px;
-        font-size: 0.72rem;
-      }
-
-      .yt-host {
-        position: fixed;
-        bottom: 0;
-        right: 0;
-        width: 200px;
-        height: 200px;
-        opacity: 0.001;
-        pointer-events: none;
-        z-index: -1;
-      }
 
       .sr-only {
         position: absolute;
@@ -1319,19 +1302,9 @@
         </div>
 
         <div id="audio-fallback" class="audio-fallback" role="status" aria-live="polite">
-          <a
-            href="https://www.youtube.com/watch?v=xg_Y7Or_hWM"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="audio-fallback-link"
-          >
-            open song ↗
-          </a>
+          <span class="audio-fallback-hint">add ./assets/last-night-on-earth.mp3</span>
           <label for="local-audio-input" class="audio-upload-label">load mp3</label>
         </div>
-      </div>
-      <div class="yt-host" aria-hidden="true">
-        <div id="yt-player"></div>
       </div>
     </aside>
 
@@ -1418,7 +1391,7 @@
           );
         }
 
-        // Minimal Dual-Mode Player (Local MP3 first, automatic YouTube stream when MP3 not uploaded)
+        // Minimal HTML5 Audio Player (ad-free local MP3)
         var audioBar = document.getElementById("audio-bar");
         var audio = document.getElementById("bg-audio");
         var playBtn = document.getElementById("play-pause-btn");
@@ -1433,16 +1406,9 @@
           return;
         }
 
-        var YT_VIDEO_ID = "xg_Y7Or_hWM";
-        var mode = "local"; // "local" | "youtube" | "fallback"
         var isSeeking = false;
+        var audioMissing = false;
         var objectUrl = null;
-
-        var ytPlayer = null;
-        var ytReady = false;
-        var ytRequested = false;
-        var ytPendingPlay = false;
-        var ytPollTimer = null;
 
         function formatTime(seconds) {
           if (!isFinite(seconds) || seconds < 0) return "0:00";
@@ -1463,189 +1429,58 @@
           );
         }
 
-        function renderTimeAndBar(current, duration) {
-          var safeDuration = isFinite(duration) && duration > 0 ? duration : 0;
-          var safeCurrent = isFinite(current) && current >= 0 ? current : 0;
-          var pct = safeDuration > 0 ? Math.min(100, Math.max(0, (safeCurrent / safeDuration) * 100)) : 0;
+        function updateProgressUI() {
+          var duration = isFinite(audio.duration) ? audio.duration : 0;
+          var current = isFinite(audio.currentTime) ? audio.currentTime : 0;
+          var pct = duration > 0 ? Math.min(100, Math.max(0, (current / duration) * 100)) : 0;
 
           if (!isSeeking) {
             seekSlider.value = String(Math.round(pct * 10));
           }
           seekFill.style.width = pct + "%";
-          trackTime.textContent = formatTime(safeCurrent) + " / " + formatTime(safeDuration);
+          trackTime.textContent = formatTime(current) + " / " + formatTime(duration);
         }
 
-        function stopYtPolling() {
-          if (ytPollTimer) {
-            clearInterval(ytPollTimer);
-            ytPollTimer = null;
-          }
-        }
-
-        function startYtPolling() {
-          stopYtPolling();
-          ytPollTimer = setInterval(function () {
-            if (mode !== "youtube" || !ytPlayer || !ytReady) return;
-            if (typeof ytPlayer.getCurrentTime === "function" && typeof ytPlayer.getDuration === "function") {
-              renderTimeAndBar(ytPlayer.getCurrentTime(), ytPlayer.getDuration());
-            }
-          }, 250);
-        }
-
-        function showFallback() {
-          mode = "fallback";
-          stopYtPolling();
+        function markAudioMissing() {
+          audioMissing = true;
           audioBar.classList.add("is-missing");
           setPlayingUI(false);
         }
 
-        function activateLocalMode() {
-          mode = "local";
-          stopYtPolling();
+        function markAudioReady() {
+          audioMissing = false;
           audioBar.classList.remove("is-missing");
-          renderTimeAndBar(audio.currentTime, audio.duration);
+          updateProgressUI();
         }
 
-        function initYouTubeStream() {
-          if (mode === "local" && audio.readyState >= 1 && !audio.error) return;
-          mode = "youtube";
-          audioBar.classList.remove("is-missing");
-
-          if (ytRequested) return;
-          ytRequested = true;
-
-          window.onYouTubeIframeAPIReady = function () {
-            if (!window.YT || !window.YT.Player) {
-              showFallback();
-              return;
-            }
-            var playerVars = {
-              autoplay: 0,
-              controls: 0,
-              disablekb: 1,
-              fs: 0,
-              modestbranding: 1,
-              playsinline: 1,
-              rel: 0
-            };
-            if (window.location.protocol === "http:" || window.location.protocol === "https:") {
-              playerVars.origin = window.location.origin;
-            }
-
-            ytPlayer = new window.YT.Player("yt-player", {
-              height: "200",
-              width: "200",
-              videoId: YT_VIDEO_ID,
-              playerVars: playerVars,
-              events: {
-                onReady: function () {
-                  ytReady = true;
-                  if (typeof ytPlayer.getDuration === "function") {
-                    renderTimeAndBar(0, ytPlayer.getDuration());
-                  }
-                  if (ytPendingPlay && mode === "youtube") {
-                    ytPendingPlay = false;
-                    ytPlayer.playVideo();
-                  }
-                },
-                onStateChange: function (event) {
-                  if (mode !== "youtube" || !window.YT) return;
-                  var state = event.data;
-                  if (state === window.YT.PlayerState.PLAYING) {
-                    setPlayingUI(true);
-                    startYtPolling();
-                  } else if (state === window.YT.PlayerState.PAUSED) {
-                    setPlayingUI(false);
-                    stopYtPolling();
-                    if (typeof ytPlayer.getCurrentTime === "function" && typeof ytPlayer.getDuration === "function") {
-                      renderTimeAndBar(ytPlayer.getCurrentTime(), ytPlayer.getDuration());
-                    }
-                  } else if (state === window.YT.PlayerState.ENDED) {
-                    setPlayingUI(false);
-                    stopYtPolling();
-                    if (typeof ytPlayer.getDuration === "function") {
-                      renderTimeAndBar(0, ytPlayer.getDuration());
-                    }
-                  }
-                },
-                onError: function () {
-                  if (mode === "youtube") {
-                    showFallback();
-                  }
-                }
-              }
-            });
-          };
-
-          var tag = document.createElement("script");
-          tag.src = "https://www.youtube.com/iframe_api";
-          tag.async = true;
-          tag.onerror = function () {
-            if (mode === "youtube") {
-              showFallback();
-            }
-          };
-          document.head.appendChild(tag);
-        }
-
-        // Check if local MP3 exists; if not, seamlessly use YouTube stream
         if (window.location.protocol === "http:" || window.location.protocol === "https:") {
           fetch("./assets/last-night-on-earth.mp3", { method: "HEAD" })
             .then(function (res) {
               var contentType = res.headers.get("content-type") || "";
               if (!res.ok || contentType.indexOf("text/html") !== -1) {
-                initYouTubeStream();
+                markAudioMissing();
               }
             })
-            .catch(function () {
-              initYouTubeStream();
-            });
+            .catch(function () {});
         }
 
-        audio.addEventListener("error", function () {
-          if (mode === "local") {
-            initYouTubeStream();
-          }
-        });
-        audio.addEventListener("loadedmetadata", function () {
-          if (audio.duration && isFinite(audio.duration)) {
-            activateLocalMode();
-          }
-        });
-        audio.addEventListener("timeupdate", function () {
-          if (mode === "local") {
-            renderTimeAndBar(audio.currentTime, audio.duration);
-          }
-        });
+        audio.addEventListener("error", markAudioMissing);
+        audio.addEventListener("loadedmetadata", markAudioReady);
+        audio.addEventListener("canplay", markAudioReady);
+        audio.addEventListener("timeupdate", updateProgressUI);
         audio.addEventListener("ended", function () {
-          if (mode === "local") {
-            setPlayingUI(false);
-            renderTimeAndBar(audio.currentTime, audio.duration);
-          }
+          setPlayingUI(false);
+          updateProgressUI();
         });
         audio.addEventListener("play", function () {
-          if (mode === "local") setPlayingUI(true);
+          setPlayingUI(true);
         });
         audio.addEventListener("pause", function () {
-          if (mode === "local") setPlayingUI(false);
+          setPlayingUI(false);
         });
 
         playBtn.addEventListener("click", function () {
-          if (mode === "youtube") {
-            if (!ytReady || !ytPlayer) {
-              ytPendingPlay = true;
-              return;
-            }
-            var state = typeof ytPlayer.getPlayerState === "function" ? ytPlayer.getPlayerState() : -1;
-            if (window.YT && state === window.YT.PlayerState.PLAYING) {
-              ytPlayer.pauseVideo();
-            } else {
-              ytPlayer.playVideo();
-            }
-            return;
-          }
-
-          if (mode === "fallback" || audio.error) {
+          if (audioMissing || audio.error) {
             if (localAudioInput) {
               localAudioInput.click();
             }
@@ -1657,7 +1492,7 @@
             if (playPromise && typeof playPromise.catch === "function") {
               playPromise.catch(function () {
                 if (audio.error || audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
-                  initYouTubeStream();
+                  markAudioMissing();
                 } else {
                   setPlayingUI(false);
                 }
@@ -1677,19 +1512,9 @@
         });
 
         seekSlider.addEventListener("input", function () {
+          var duration = isFinite(audio.duration) ? audio.duration : 0;
           var ratio = Number(seekSlider.value) / 1000;
           seekFill.style.width = ratio * 100 + "%";
-
-          if (mode === "youtube" && ytPlayer && ytReady && typeof ytPlayer.getDuration === "function") {
-            var ytDuration = ytPlayer.getDuration();
-            if (ytDuration > 0) {
-              var targetSec = ratio * ytDuration;
-              trackTime.textContent = formatTime(targetSec) + " / " + formatTime(ytDuration);
-            }
-            return;
-          }
-
-          var duration = isFinite(audio.duration) ? audio.duration : 0;
           if (duration > 0) {
             audio.currentTime = ratio * duration;
             trackTime.textContent = formatTime(audio.currentTime) + " / " + formatTime(duration);
@@ -1698,19 +1523,9 @@
 
         seekSlider.addEventListener("change", function () {
           isSeeking = false;
-          var ratio = Number(seekSlider.value) / 1000;
-
-          if (mode === "youtube" && ytPlayer && ytReady && typeof ytPlayer.getDuration === "function") {
-            var ytDuration = ytPlayer.getDuration();
-            if (ytDuration > 0 && typeof ytPlayer.seekTo === "function") {
-              ytPlayer.seekTo(ratio * ytDuration, true);
-            }
-            return;
-          }
-
           var duration = isFinite(audio.duration) ? audio.duration : 0;
           if (duration > 0) {
-            audio.currentTime = ratio * duration;
+            audio.currentTime = (Number(seekSlider.value) / 1000) * duration;
           }
         });
 
@@ -1718,16 +1533,13 @@
           localAudioInput.addEventListener("change", function (event) {
             var files = event.target && event.target.files;
             if (!files || !files.length) return;
-            if (ytPlayer && ytReady && typeof ytPlayer.pauseVideo === "function") {
-              ytPlayer.pauseVideo();
-            }
             if (objectUrl) {
               URL.revokeObjectURL(objectUrl);
             }
             objectUrl = URL.createObjectURL(files[0]);
             audio.src = objectUrl;
             audio.load();
-            activateLocalMode();
+            markAudioReady();
             var playPromise = audio.play();
             if (playPromise && typeof playPromise.catch === "function") {
               playPromise.catch(function () {
